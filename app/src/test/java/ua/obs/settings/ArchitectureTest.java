@@ -22,7 +22,8 @@ class ArchitectureTest {
 
     @ArchTest static final ArchRule applicationKnowsNoAdapter = noClasses().that().resideInAPackage(APPLICATION)
             .should().dependOnClassesThat().resideInAnyPackage(INFRASTRUCTURE, INTERFACES, "ua.obs.settings.api..", "ua.obs.audit..",
-                    "io.grpc..", "com.google.protobuf..", "tools.jackson..", "org.springframework.jdbc..", "org.springframework.kafka..")
+                    "io.grpc..", "com.google.protobuf..", "tools.jackson..", "org.springframework.jdbc..", "org.springframework.kafka..",
+                    "org.springframework.data..", "jakarta.persistence..")
             .because("use cases reach storage, Kafka and the audit only through ports");
 
     @ArchTest static final ArchRule infrastructureDoesNotCallAdapters = noClasses().that().resideInAPackage(INFRASTRUCTURE)
@@ -32,6 +33,13 @@ class ArchitectureTest {
             .should().dependOnClassesThat().resideInAPackage(INFRASTRUCTURE)
             .because("inbound adapters call use cases; storage and clients stay behind ports");
 
-    @ArchTest static final ArchRule repositoriesArePortsOfTheDomain = classes().that().haveSimpleNameEndingWith("Repository")
-            .and().areInterfaces().should().resideInAPackage(DOMAIN);
+    @ArchTest static final ArchRule springDataStaysInInfrastructure = classes().that()
+            .areAssignableTo(org.springframework.data.repository.Repository.class).should().resideInAPackage(INFRASTRUCTURE)
+            .because("Spring Data repositories and entities are persistence details behind the domain ports");
+
+    @ArchTest static final ArchRule entitiesStayInInfrastructure = classes().that().areAnnotatedWith(jakarta.persistence.Entity.class)
+            .should().resideInAPackage(INFRASTRUCTURE);
+
+    @ArchTest static final ArchRule onlyAdaptersSeeSpringData = noClasses().that().resideOutsideOfPackage(INFRASTRUCTURE)
+            .should().dependOnClassesThat().resideInAnyPackage("org.springframework.data..", "jakarta.persistence..", "org.hibernate..");
 }

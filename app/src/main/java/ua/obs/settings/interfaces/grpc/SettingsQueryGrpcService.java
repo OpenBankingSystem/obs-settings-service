@@ -5,14 +5,14 @@ import org.springframework.stereotype.Service;
 import ua.obs.settings.api.v1.GetSnapshotRequest;
 import ua.obs.settings.api.v1.GetSnapshotResponse;
 import ua.obs.settings.api.v1.SettingsQueryServiceGrpc;
-import ua.obs.settings.application.SettingsQueries;
+import ua.obs.settings.application.SnapshotQueries;
 
 /** Snapshot for consuming services; they poll with the version they hold and evaluate locally. */
 @Service
 public class SettingsQueryGrpcService extends SettingsQueryServiceGrpc.SettingsQueryServiceImplBase {
-    private final SettingsQueries queries;
+    private final SnapshotQueries queries;
 
-    public SettingsQueryGrpcService(SettingsQueries queries) { this.queries = queries; }
+    public SettingsQueryGrpcService(SnapshotQueries queries) { this.queries = queries; }
 
     @Override public void getSnapshot(GetSnapshotRequest request, StreamObserver<GetSnapshotResponse> observer) {
         Calls.respond(observer, () -> {

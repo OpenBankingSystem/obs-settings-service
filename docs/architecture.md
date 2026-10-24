@@ -38,19 +38,21 @@
 
 | Пакет | Зміст |
 | --- | --- |
-| `domain` | Каталог, значення, guardrails, `ChangeRequest` і `ChangePolicy` (ролі, чотири очі), порти репозиторіїв. Лише JDK |
-| `application` | `ManageChanges` (propose/approve/reject/cancel/expire), `SettingsQueries` (читання й snapshot), порти `AuditLog`, `ConfigurationEvents` |
-| `infrastructure` | JDBC-репозиторії (JdbcClient, JSONB), outbox і relay у Kafka, `AuditEvent` v1, `ConfigurationChanged` |
+| `domain` | Агрегат `ChangeRequest` (усі переходи станів, обчислення записів, доменні події `ChangeEvent`), `ChangeSet` (перевірка набору проти каталогу, ревізії слотів), value objects, `ChangePolicy`, порти. Лише JDK |
+| `application` | По одному use case на клас: `ProposeChange`, `ApproveChange`, `RejectChange`, `CancelChange`, `ExpireChanges`. Читання: `SettingsQueries` (бекофіс), `SnapshotQueries` (сервіси). `ChangeOutcomes` зберігає результат переходу й роздає події, `Refusals` аудитує відмови |
+| `infrastructure` | Spring Data JPA: entity та `*JpaRepository`, адаптери портів `JpaSettingCatalogue`, `JpaSettingReadModel`, `JpaSettingStore`, `JpaChangeRequests`. Outbox і relay у Kafka. Слухачі подій `OutboxAuditTrail` (AuditEvent v1) і `ConfigurationChangePublisher` |
 | `interfaces` | mTLS gRPC (allowlist, мапінг proto, помилки), фонове закриття запитів, health-only HTTP |
 
-`ArchitectureTest` перевіряє напрям залежностей.
+Порти розділені за клієнтами (ISP): `SettingCatalogue` (визначення), `SettingReadModel` (читання), `SettingStore` (запис застосованих змін), `ChangeRequestRepository` (запис запитів), `ChangeRequestReadModel` (читання запитів). Entity не виходять за межі `infrastructure.persistence`: адаптери мапають їх на доменні об'єкти, а `ChangeRequest.restore` відхиляє стан, який не міг з'явитися внаслідок жодного переходу.
+
+`ArchitectureTest` перевіряє напрям залежностей і те, що Spring Data, JPA та Hibernate використовуються лише в `infrastructure`.
 
 ## Потік зміни
 
-1. **Propose.** Перевіряються ідемпотентність, наявність визначень, тип, scope, guardrails і право на кожну критичність у наборі. Потім звіряються ревізії слотів: невідповідність дає `REVISION_MISMATCH`.
-2. **Лише STANDARD.** Під блокуванням `config_state` набір застосовується в тій самій транзакції: оновлюються слоти, пишеться історія, збільшується версія, в outbox потрапляють `ConfigurationChanged` і аудит.
+1. **Propose.** `ChangeSet.of` перевіряє наявність визначень, тип, scope і guardrails. `ChangeRequest.propose` перевіряє право на кожну критичність у наборі та ревізії слотів: невідповідність дає `REVISION_MISMATCH`. Ідемпотентність забезпечує `INSERT ... ON CONFLICT DO NOTHING`.
+2. **Лише STANDARD.** Під блокуванням `config_state` агрегат обчислює `AppliedChange` (нова версія, ревізії, старі й нові значення), `SettingStore` записує саме це, а слухачі подій кладуть в outbox `ConfigurationChanged` і аудит. Усе відбувається в одній транзакції.
 3. **Є SECURITY.** Запит зберігається як `PENDING_APPROVAL` зі строком `expires_at`.
-4. **Approve.** Запит блокується (`FOR UPDATE`). Далі перевіряється строк і правило: інший працівник з роллю `SECURITY`/`SUPER_ADMIN`. Під блокуванням версії повторно валідуються каталог і ревізії: якщо щось змінилося, запит отримує `STALE` без застосування, інакше виконується apply, як у кроці 2.
+4. **Approve.** Запит блокується (`FOR UPDATE`). Далі перевіряється строк і правило: інший працівник з роллю `SECURITY`/`SUPER_ADMIN`. Під блокуванням версії `ChangeSet.revalidate` повторно перевіряє каталог, а агрегат звіряє ревізії: якщо щось змінилося, запит отримує `STALE` без застосування, інакше виконується apply, як у кроці 2.
 5. **Відмови** (`DENIED`/`FAILED`) записуються в аудит окремою транзакцією після rollback.
 
 Повтор approve/reject/cancel тим самим працівником повертає збережений результат, тому після `UNKNOWN` у бекофісі виклик можна безпечно повторити.

@@ -15,19 +15,29 @@ import ua.obs.settings.api.v1.ListSettingsResponse;
 import ua.obs.settings.api.v1.ProposeChangeRequest;
 import ua.obs.settings.api.v1.Setting;
 import ua.obs.settings.api.v1.SettingsAdminServiceGrpc;
+import ua.obs.settings.application.ApproveChange;
+import ua.obs.settings.application.CancelChange;
 import ua.obs.settings.application.IdempotencyKey;
-import ua.obs.settings.application.ManageChanges;
 import ua.obs.settings.application.PageRequest;
+import ua.obs.settings.application.ProposeChange;
+import ua.obs.settings.application.RejectChange;
 import ua.obs.settings.application.SettingsQueries;
 
 /** Backoffice administration. The backoffice authenticates the employee; roles in the request are its attribution. */
 @Service
 public class SettingsAdminGrpcService extends SettingsAdminServiceGrpc.SettingsAdminServiceImplBase {
-    private final ManageChanges changes;
+    private final ProposeChange proposals;
+    private final ApproveChange approvals;
+    private final RejectChange rejections;
+    private final CancelChange cancellations;
     private final SettingsQueries queries;
 
-    public SettingsAdminGrpcService(ManageChanges changes, SettingsQueries queries) {
-        this.changes = changes;
+    public SettingsAdminGrpcService(ProposeChange proposals, ApproveChange approvals, RejectChange rejections, CancelChange cancellations,
+            SettingsQueries queries) {
+        this.proposals = proposals;
+        this.approvals = approvals;
+        this.rejections = rejections;
+        this.cancellations = cancellations;
         this.queries = queries;
     }
 
@@ -56,22 +66,22 @@ public class SettingsAdminGrpcService extends SettingsAdminServiceGrpc.SettingsA
     }
 
     @Override public void proposeChange(ProposeChangeRequest request, StreamObserver<ChangeRequest> observer) {
-        Calls.respond(observer, () -> SettingsMessages.change(changes.propose(SettingsMessages.employee(request.getActor()),
+        Calls.respond(observer, () -> SettingsMessages.change(proposals.propose(SettingsMessages.employee(request.getActor()),
                 new IdempotencyKey(request.getIdempotencyKey()), SettingsMessages.items(request.getItemsList()), request.getReason())));
     }
 
     @Override public void approveChange(DecideChangeRequest request, StreamObserver<ChangeRequest> observer) {
-        Calls.respond(observer, () -> SettingsMessages.change(changes.approve(SettingsMessages.employee(request.getActor()),
+        Calls.respond(observer, () -> SettingsMessages.change(approvals.approve(SettingsMessages.employee(request.getActor()),
                 SettingsMessages.changeId(request.getChangeId()), request.getComment())));
     }
 
     @Override public void rejectChange(DecideChangeRequest request, StreamObserver<ChangeRequest> observer) {
-        Calls.respond(observer, () -> SettingsMessages.change(changes.reject(SettingsMessages.employee(request.getActor()),
+        Calls.respond(observer, () -> SettingsMessages.change(rejections.reject(SettingsMessages.employee(request.getActor()),
                 SettingsMessages.changeId(request.getChangeId()), request.getComment())));
     }
 
     @Override public void cancelChange(DecideChangeRequest request, StreamObserver<ChangeRequest> observer) {
-        Calls.respond(observer, () -> SettingsMessages.change(changes.cancel(SettingsMessages.employee(request.getActor()),
+        Calls.respond(observer, () -> SettingsMessages.change(cancellations.cancel(SettingsMessages.employee(request.getActor()),
                 SettingsMessages.changeId(request.getChangeId()), request.getComment())));
     }
 

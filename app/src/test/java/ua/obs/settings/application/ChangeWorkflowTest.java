@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -23,90 +24,93 @@ import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 import ua.obs.settings.domain.*;
 
-class ManageChangesTest {
+/** Use cases over in-memory ports: what gets stored, which events are raised, which refusals are audited. */
+class ChangeWorkflowTest {
     static final SettingKey MIN_LENGTH = new SettingKey("auth.password.min-length");
     static final SettingKey INSTANT = new SettingKey("payments.instant.enabled");
     final MutableClock clock = new MutableClock(Instant.parse("2026-10-24T10:00:00Z"));
     final InMemorySettings settings = new InMemorySettings();
     final InMemoryChanges changes = new InMemoryChanges();
     final List<String> audit = new ArrayList<>();
-    final List<Long> events = new ArrayList<>();
-    final ManageChanges manage = new ManageChanges(settings, changes, new AuditLog() {
-        @Override public void employee(Employee e, String action, String op, UUID id, long rev, String outcome, String reason, Map<String, String> a) {
-            audit.add(action + ":" + outcome + (reason == null ? "" : ":" + reason));
-        }
-        @Override public void system(String job, String action, String op, UUID id) { audit.add(action + ":SYSTEM"); }
-    }, (change, version, at) -> events.add(version), new Transactions(new NoTransactions()), clock, Duration.ofHours(72));
+    final Transactions transactions = new Transactions(new NoTransactions());
+    final ChangeOutcomes outcomes = new ChangeOutcomes(settings, changes,
+            List.<ChangeEventListener>of(event -> audit.add(event.getClass().getSimpleName())));
+    final Refusals refusals = new Refusals((employee, attempt, id, denied, code) -> audit.add(attempt + ":" + (denied ? "DENIED" : "FAILED")
+            + ":" + code), transactions);
+    final ProposeChange propose = new ProposeChange(settings, settings, changes, outcomes, refusals, transactions, clock, Duration.ofHours(72));
+    final ApproveChange approve = new ApproveChange(settings, settings, changes, outcomes, refusals, transactions, clock);
+    final ExpireChanges expire = new ExpireChanges(changes, outcomes, transactions, clock);
     final Employee manager = employee(Role.MANAGER);
     final Employee admin = employee(Role.ADMIN);
     final Employee security = employee(Role.SECURITY);
 
     @Test void standardChangeAppliesAtOnce() {
         var flag = new SettingValue.FlagValue(new FeatureFlagRule(true, 10, Set.of(), Set.of(), Set.of()));
-        var change = manage.propose(manager, new IdempotencyKey("k1"), List.of(set(INSTANT, flag, 0)), "PAY-12 pilot");
+        var change = propose.propose(manager, new IdempotencyKey("k1"), List.of(set(INSTANT, flag, 0)), "PAY-12 pilot");
         assertThat(change.status()).isEqualTo(ChangeStatus.APPLIED);
         assertThat(change.appliedVersion()).isEqualTo(1);
         assertThat(settings.value(INSTANT)).isEqualTo(flag);
-        assertThat(events).containsExactly(1L);
-        assertThat(audit).containsExactly("SETTINGS_CHANGE_PROPOSED:SUCCESS", "SETTINGS_CHANGE_APPLIED:SUCCESS");
+        assertThat(audit).containsExactly("Proposed", "Applied");
     }
 
     @Test void securityChangeWaitsForASecondEmployee() {
-        var change = manage.propose(admin, new IdempotencyKey("k2"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(14), 0)), "SEC-7");
+        var change = propose.propose(admin, new IdempotencyKey("k2"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(14), 0)), "SEC-7");
         assertThat(change.status()).isEqualTo(ChangeStatus.PENDING_APPROVAL);
         assertThat(settings.value(MIN_LENGTH)).isNull();
 
-        assertThatThrownBy(() -> manage.approve(admin, change.id(), null)).isInstanceOf(AccessDenied.class);
-        assertThat(audit).contains("SETTINGS_CHANGE_APPROVED:DENIED:FOUR_EYES_REQUIRED");
+        assertThatThrownBy(() -> approve.approve(admin, change.id(), null)).isInstanceOf(AccessDenied.class);
+        assertThat(audit).contains("APPROVE:DENIED:FOUR_EYES_REQUIRED");
 
-        var approved = manage.approve(security, change.id(), "ok");
+        var approved = approve.approve(security, change.id(), "ok");
         assertThat(approved.status()).isEqualTo(ChangeStatus.APPLIED);
-        assertThat(approved.decidedBy()).isEqualTo(security.id());
         assertThat(settings.value(MIN_LENGTH)).isEqualTo(new SettingValue.IntValue(14));
-        // A retried approval returns the stored result instead of failing.
-        assertThat(manage.approve(security, change.id(), "ok").appliedVersion()).isEqualTo(approved.appliedVersion());
+        assertThat(approve.approve(security, change.id(), "ok").appliedVersion()).isEqualTo(approved.appliedVersion());
+        assertThat(audit).containsSubsequence("Proposed", "Approved", "Applied");
     }
 
     @Test void managersCannotTouchSecuritySettings() {
-        assertThatThrownBy(() -> manage.propose(manager, new IdempotencyKey("k3"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(14), 0)), "x"))
+        assertThatThrownBy(() -> propose.propose(manager, new IdempotencyKey("k3"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(14), 0)), "x"))
                 .isInstanceOf(AccessDenied.class);
-        assertThat(audit).containsExactly("SETTINGS_CHANGE_PROPOSED:DENIED:SECURITY_SETTING_CHANGE_DENIED");
+        assertThat(audit).containsExactly("PROPOSE:DENIED:SECURITY_SETTING_CHANGE_DENIED");
     }
 
     @Test void idempotencyKeyReplaysOrConflicts() {
         var items = List.of(set(MIN_LENGTH, new SettingValue.IntValue(14), 0));
-        var first = manage.propose(admin, new IdempotencyKey("k4"), items, "SEC-8");
-        assertThat(manage.propose(admin, new IdempotencyKey("k4"), items, "SEC-8").id()).isEqualTo(first.id());
-        assertThatThrownBy(() -> manage.propose(admin, new IdempotencyKey("k4"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(16), 0)), "SEC-8"))
+        var first = propose.propose(admin, new IdempotencyKey("k4"), items, "SEC-8");
+        assertThat(propose.propose(admin, new IdempotencyKey("k4"), items, "SEC-8").id()).isEqualTo(first.id());
+        assertThatThrownBy(() -> propose.propose(admin, new IdempotencyKey("k4"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(16), 0)), "SEC-8"))
                 .isInstanceOf(Conflict.class);
     }
 
     @Test void secondApprovalOfTheSameSlotGoesStale() {
-        var first = manage.propose(admin, new IdempotencyKey("a"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(14), 0)), "SEC-9");
-        var second = manage.propose(employee(Role.ADMIN), new IdempotencyKey("b"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(16), 0)), "SEC-10");
-        manage.approve(security, first.id(), null);
-        var stale = manage.approve(security, second.id(), null);
-        assertThat(stale.status()).isEqualTo(ChangeStatus.STALE);
+        var first = propose.propose(admin, new IdempotencyKey("a"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(14), 0)), "SEC-9");
+        var second = propose.propose(employee(Role.ADMIN), new IdempotencyKey("b"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(16), 0)), "SEC-10");
+        approve.approve(security, first.id(), null);
+        assertThat(approve.approve(security, second.id(), null).status()).isEqualTo(ChangeStatus.STALE);
         assertThat(settings.value(MIN_LENGTH)).isEqualTo(new SettingValue.IntValue(14));
+        assertThat(audit).contains("WentStale");
     }
 
     @Test void outdatedRevisionIsRefusedOnProposal() {
-        manage.propose(manager, new IdempotencyKey("c"), List.of(set(INSTANT, new SettingValue.FlagValue(FeatureFlagRule.off()), 0)), "x");
-        assertThatThrownBy(() -> manage.propose(manager, new IdempotencyKey("d"),
+        propose.propose(manager, new IdempotencyKey("c"), List.of(set(INSTANT, new SettingValue.FlagValue(FeatureFlagRule.off()), 0)), "x");
+        assertThatThrownBy(() -> propose.propose(manager, new IdempotencyKey("d"),
                 List.of(set(INSTANT, new SettingValue.FlagValue(FeatureFlagRule.off()), 0)), "y")).isInstanceOf(Conflict.class);
+        assertThat(audit).contains("PROPOSE:FAILED:REVISION_MISMATCH");
     }
 
     @Test void undecidedRequestsExpire() {
-        var change = manage.propose(admin, new IdempotencyKey("e"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(14), 0)), "SEC-11");
+        propose.propose(admin, new IdempotencyKey("e"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(14), 0)), "SEC-11");
         clock.advance(Duration.ofHours(73));
-        assertThat(manage.approve(security, change.id(), null).status()).isEqualTo(ChangeStatus.EXPIRED);
+        assertThat(expire.expireDue(100)).isEqualTo(1);
+        assertThat(expire.expireDue(100)).isZero();
         assertThat(settings.value(MIN_LENGTH)).isNull();
-        assertThat(audit).contains("SETTINGS_CHANGE_EXPIRED:SYSTEM");
+        assertThat(audit).contains("Expired");
     }
 
     @Test void valuesOutsideGuardrailsAreRefused() {
-        assertThatThrownBy(() -> manage.propose(admin, new IdempotencyKey("f"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(4), 0)), "x"))
+        assertThatThrownBy(() -> propose.propose(admin, new IdempotencyKey("f"), List.of(set(MIN_LENGTH, new SettingValue.IntValue(4), 0)), "x"))
                 .isInstanceOf(InvalidValue.class);
+        assertThat(audit).containsExactly("PROPOSE:FAILED:VALUE_BELOW_MINIMUM");
     }
 
     private static ChangeItem set(SettingKey key, SettingValue value, long revision) {
@@ -120,8 +124,8 @@ class ManageChangesTest {
         MutableClock(Instant now) { this.now = now; }
         void advance(Duration by) { now = now.plus(by); }
         @Override public Instant instant() { return now; }
-        @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
-        @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+        @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+        @Override public Clock withZone(ZoneId zone) { return this; }
     }
 
     static final class NoTransactions implements PlatformTransactionManager {
@@ -130,10 +134,9 @@ class ManageChangesTest {
         @Override public void rollback(TransactionStatus status) { }
     }
 
-    static final class InMemorySettings implements SettingsRepository {
-        record Slot(SettingValue value, long revision) { }
+    static final class InMemorySettings implements SettingCatalogue, SettingStore {
         final Map<SettingKey, SettingDefinition> definitions = new LinkedHashMap<>();
-        final Map<String, Slot> slots = new HashMap<>();
+        final Map<String, SlotState> slots = new HashMap<>();
         long version;
 
         InMemorySettings() {
@@ -154,24 +157,17 @@ class ManageChangesTest {
             keys.forEach(k -> { if (definitions.containsKey(k)) found.put(k, definitions.get(k)); });
             return found;
         }
-        @Override public List<Setting> settings(Collection<String> namespaces) { return List.of(); }
-        @Override public Optional<Setting> setting(SettingKey key) { return Optional.empty(); }
-        @Override public Map<String, Long> revisions(Collection<ChangeItem> items) {
-            var result = new HashMap<String, Long>();
-            items.forEach(i -> { if (slots.containsKey(i.slot())) result.put(i.slot(), slots.get(i.slot()).revision()); });
+        @Override public long lockVersion() { return version; }
+        @Override public Map<String, SlotState> slots(Collection<ChangeItem> items) {
+            var result = new HashMap<String, SlotState>();
+            items.forEach(i -> { if (slots.containsKey(i.slot())) result.put(i.slot(), slots.get(i.slot())); });
             return result;
         }
-        @Override public long lockVersion() { return version; }
-        @Override public long version() { return version; }
-        @Override public long apply(ChangeRequest change, UUID approver, Instant now) {
-            version++;
-            for (var item : change.items()) {
-                long revision = slots.containsKey(item.slot()) ? slots.get(item.slot()).revision() + 1 : 1;
-                slots.put(item.slot(), new Slot(item.value(), revision));
-            }
-            return version;
+        @Override public void save(AppliedChange change) {
+            if (change.version() != version + 1) throw new IllegalStateException("version skew");
+            version = change.version();
+            change.writes().forEach(w -> slots.put(w.item().slot(), new SlotState(w.newValue(), w.revision())));
         }
-        @Override public List<HistoryEntry> history(SettingKey key, Long beforeSequence, int limit) { return List.of(); }
     }
 
     static final class InMemoryChanges implements ChangeRequestRepository {
@@ -188,13 +184,11 @@ class ManageChangesTest {
             var receipt = byKey.get(author + key);
             return receipt == null ? Optional.empty() : Optional.of(new Receipt(byId.get(receipt.change().id()), receipt.fingerprint()));
         }
-        @Override public Optional<ChangeRequest> find(UUID id) { return Optional.ofNullable(byId.get(id)); }
-        @Override public Optional<ChangeRequest> lock(UUID id) { return find(id); }
+        @Override public Optional<ChangeRequest> lock(UUID id) { return Optional.ofNullable(byId.get(id)); }
         @Override public void update(ChangeRequest change) {
             if (byId.get(change.id()).status() != ChangeStatus.PENDING_APPROVAL) throw new IllegalStateException("not pending");
             byId.put(change.id(), change);
         }
-        @Override public Page list(Set<ChangeStatus> statuses, Long before, int limit) { return new Page(List.copyOf(byId.values()), null); }
         @Override public List<ChangeRequest> lockExpired(Instant now, int limit) {
             return byId.values().stream().filter(c -> c.expiredAt(now)).limit(limit).toList();
         }

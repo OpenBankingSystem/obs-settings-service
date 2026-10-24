@@ -28,7 +28,7 @@ CREATE TABLE settings.change_requests (
     status VARCHAR(20) NOT NULL CHECK (status IN ('PENDING_APPROVAL','APPLIED','REJECTED','CANCELLED','EXPIRED','STALE')),
     author_employee_id UUID NOT NULL,
     idempotency_key VARCHAR(128) NOT NULL,
-    request_fingerprint CHAR(64) NOT NULL,
+    request_fingerprint VARCHAR(64) NOT NULL CHECK (char_length(request_fingerprint) = 64),
     reason VARCHAR(500) NOT NULL,
     requires_approval BOOLEAN NOT NULL,
     created_at TIMESTAMPTZ NOT NULL,
@@ -48,7 +48,7 @@ CREATE INDEX change_requests_status ON settings.change_requests (status, sequenc
 
 CREATE TABLE settings.change_items (
     change_id UUID NOT NULL REFERENCES settings.change_requests (id),
-    position SMALLINT NOT NULL CHECK (position BETWEEN 0 AND 49),
+    position INTEGER NOT NULL CHECK (position BETWEEN 0 AND 49),
     key VARCHAR(128) NOT NULL REFERENCES settings.setting_definitions (key),
     scope_type VARCHAR(16) NOT NULL CHECK (scope_type IN ('GLOBAL','CHANNEL','CLIENT')),
     scope_value VARCHAR(64) NOT NULL,
