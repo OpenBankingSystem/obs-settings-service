@@ -1,0 +1,292 @@
+syntax = "proto3";
+package obs.settings.v1;
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+option java_package = "ua.obs.settings.api.v1";
+option java_multiple_files = true;
+option java_outer_classname = "SettingsProtocol";
+
+// Central runtime configuration of OBS: feature flags, password/session/MFA
+// policies, upload rules and other operational parameters.
+//
+// The catalogue of keys is versioned with the service (Flyway): a key exists
+// only when some service knows how to read it. Employees change values, never
+// definitions. Secrets (keys, passwords, tokens) never belong here.
+
+enum SettingType {
+  SETTING_TYPE_UNSPECIFIED = 0;
+  SETTING_TYPE_BOOLEAN = 1;
+  SETTING_TYPE_INTEGER = 2;
+  SETTING_TYPE_STRING = 3;
+  SETTING_TYPE_STRING_LIST = 4;
+  SETTING_TYPE_DURATION = 5;
+  SETTING_TYPE_FEATURE_FLAG = 6;
+}
+
+// STANDARD changes apply immediately. SECURITY changes need a second employee
+// (SECURITY or SUPER_ADMIN) to approve them: four-eyes principle.
+enum Criticality {
+  CRITICALITY_UNSPECIFIED = 0;
+  CRITICALITY_STANDARD = 1;
+  CRITICALITY_SECURITY = 2;
+}
+
+enum ScopeType {
+  SCOPE_TYPE_UNSPECIFIED = 0;
+  SCOPE_TYPE_GLOBAL = 1;
+  // value: WEB, MOBILE or API.
+  SCOPE_TYPE_CHANNEL = 2;
+  // value: canonical client (company) UUID.
+  SCOPE_TYPE_CLIENT = 3;
+}
+
+enum Channel {
+  CHANNEL_UNSPECIFIED = 0;
+  CHANNEL_WEB = 1;
+  CHANNEL_MOBILE = 2;
+  CHANNEL_API = 3;
+}
+
+// Resolution, most specific first: CLIENT, CHANNEL, GLOBAL, catalogue default.
+message Scope {
+  ScopeType type = 1;
+  // Empty for GLOBAL.
+  string value = 2;
+}
+
+message StringList { repeated string items = 1; }
+
+// Evaluation, in order: disabled -> false; client in denied_client_ids -> false;
+// channels not empty and the request channel absent -> false; client in
+// allowed_client_ids -> true; otherwise the deterministic rollout bucket
+// (first 4 bytes of SHA-256("<key>:<client id>") as unsigned int, mod 100)
+// must be below rollout_percent. Without a client only 100% enables the flag.
+message FeatureFlagRule {
+  bool enabled = 1;
+  int32 rollout_percent = 2;
+  repeated string allowed_client_ids = 3;
+  repeated string denied_client_ids = 4;
+  repeated Channel channels = 5;
+}
+
+message SettingValue {
+  oneof kind {
+    bool bool_value = 1;
+    int64 int_value = 2;
+    string string_value = 3;
+    StringList list_value = 4;
+    google.protobuf.Duration duration_value = 5;
+    FeatureFlagRule flag_value = 6;
+  }
+}
+
+// Guardrails the bank cannot override from the backoffice, e.g. a password
+// minimum that never drops below 8. Only the fields of the definition type are set.
+message Constraints {
+  optional int64 min = 1;
+  optional int64 max = 2;
+  optional google.protobuf.Duration min_duration = 3;
+  optional google.protobuf.Duration max_duration = 4;
+  optional string pattern = 5;
+  optional int32 max_length = 6;
+  repeated string allowed_values = 7;
+  optional int32 max_items = 8;
+}
+
+message SettingDefinition {
+  string key = 1;
+  string namespace = 2;
+  string owner_service = 3;
+  SettingType type = 4;
+  Criticality criticality = 5;
+  repeated ScopeType allowed_scopes = 6;
+  SettingValue default_value = 7;
+  Constraints constraints = 8;
+  string description = 9;
+}
+
+message SlotValue {
+  Scope scope = 1;
+  SettingValue value = 2;
+  // Revision of this (key, scope) slot; send it back as expected_revision.
+  int64 revision = 3;
+  google.protobuf.Timestamp updated_at = 4;
+  string updated_by_employee_id = 5;
+  string change_id = 6;
+}
+
+message Setting {
+  SettingDefinition definition = 1;
+  // Only explicit overrides; absent scopes inherit.
+  repeated SlotValue values = 2;
+}
+
+// ---------------------------------------------------------------- admin API
+
+// Supplied by the trusted backoffice workload after it authenticated the
+// employee (Auth, MFA). Attribution only: mTLS decides who may call at all.
+message EmployeeActor {
+  string employee_id = 1;
+  // ADMIN, MANAGER, SUPER_ADMIN, REGULATOR, SECURITY as resolved by Auth.
+  repeated string roles = 2;
+  string session_id = 3;
+  string ip_address = 4;
+}
+
+enum ChangeStatus {
+  CHANGE_STATUS_UNSPECIFIED = 0;
+  CHANGE_STATUS_PENDING_APPROVAL = 1;
+  CHANGE_STATUS_APPLIED = 2;
+  CHANGE_STATUS_REJECTED = 3;
+  CHANGE_STATUS_CANCELLED = 4;
+  CHANGE_STATUS_EXPIRED = 5;
+  // A slot changed after the request was proposed; nothing was applied.
+  CHANGE_STATUS_STALE = 6;
+}
+
+enum ChangeOperation {
+  CHANGE_OPERATION_UNSPECIFIED = 0;
+  CHANGE_OPERATION_SET = 1;
+  // Removes the override; the scope inherits again.
+  CHANGE_OPERATION_RESET = 2;
+}
+
+message ChangeItem {
+  string key = 1;
+  Scope scope = 2;
+  ChangeOperation operation = 3;
+  // Required for SET, absent for RESET.
+  SettingValue value = 4;
+  // Revision the employee saw; 0 when the slot had no value yet.
+  int64 expected_revision = 5;
+}
+
+message ChangeRequest {
+  string change_id = 1;
+  ChangeStatus status = 2;
+  repeated ChangeItem items = 3;
+  string reason = 4;
+  string author_employee_id = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  bool requires_approval = 8;
+  string decided_by_employee_id = 9;
+  google.protobuf.Timestamp decided_at = 10;
+  string decision_comment = 11;
+  // Configuration version produced by the change; 0 until APPLIED.
+  int64 applied_version = 12;
+}
+
+message ListSettingsRequest {
+  EmployeeActor actor = 1;
+  // Empty means every namespace.
+  repeated string namespaces = 2;
+}
+message ListSettingsResponse { repeated Setting settings = 1; int64 version = 2; }
+
+message GetSettingRequest { EmployeeActor actor = 1; string key = 2; }
+
+message GetSettingHistoryRequest {
+  EmployeeActor actor = 1;
+  string key = 2;
+  // 1-200, default 50.
+  int32 page_size = 3;
+  string page_token = 4;
+}
+message SettingHistoryEntry {
+  Scope scope = 1;
+  // Absent: the slot had no override before (or after a RESET).
+  SettingValue old_value = 2;
+  SettingValue new_value = 3;
+  int64 revision = 4;
+  string change_id = 5;
+  int64 version = 6;
+  string author_employee_id = 7;
+  string approver_employee_id = 8;
+  google.protobuf.Timestamp applied_at = 9;
+}
+message GetSettingHistoryResponse { repeated SettingHistoryEntry entries = 1; string next_page_token = 2; }
+
+message ProposeChangeRequest {
+  EmployeeActor actor = 1;
+  // 1-128 of [A-Za-z0-9._:-], scoped to the employee. Repeat it with the same
+  // payload after an unknown outcome.
+  string idempotency_key = 2;
+  // 1-50 items, each (key, scope) at most once. Applied atomically.
+  repeated ChangeItem items = 3;
+  // 1-500 characters, e.g. ticket reference. Stored and shown to approvers.
+  string reason = 4;
+}
+
+message DecideChangeRequest {
+  EmployeeActor actor = 1;
+  string change_id = 2;
+  // Optional for approve and cancel, required for reject; up to 500 characters.
+  string comment = 3;
+}
+
+message GetChangeRequest { EmployeeActor actor = 1; string change_id = 2; }
+
+message ListChangesRequest {
+  EmployeeActor actor = 1;
+  // Empty means every status.
+  repeated ChangeStatus statuses = 2;
+  int32 page_size = 3;
+  string page_token = 4;
+}
+message ListChangesResponse { repeated ChangeRequest changes = 1; string next_page_token = 2; }
+
+// Access for the workload in SETTINGS_ADMINISTRATORS (backoffice). Employee rules:
+// reading - any of the five roles; STANDARD changes - MANAGER, ADMIN, SUPER_ADMIN;
+// SECURITY changes - ADMIN, SUPER_ADMIN, SECURITY propose, another employee with
+// SECURITY or SUPER_ADMIN approves; REGULATOR is read-only.
+service SettingsAdminService {
+  rpc ListSettings(ListSettingsRequest) returns (ListSettingsResponse);
+  rpc GetSetting(GetSettingRequest) returns (Setting);
+  rpc GetSettingHistory(GetSettingHistoryRequest) returns (GetSettingHistoryResponse);
+  rpc ProposeChange(ProposeChangeRequest) returns (ChangeRequest);
+  rpc ApproveChange(DecideChangeRequest) returns (ChangeRequest);
+  rpc RejectChange(DecideChangeRequest) returns (ChangeRequest);
+  rpc CancelChange(DecideChangeRequest) returns (ChangeRequest);
+  rpc GetChange(GetChangeRequest) returns (ChangeRequest);
+  rpc ListChanges(ListChangesRequest) returns (ListChangesResponse);
+}
+
+// ---------------------------------------------------------------- consumer API
+
+message GetSnapshotRequest {
+  // Namespaces the caller reads, e.g. ["auth", "mfa"]. 1-32 entries.
+  repeated string namespaces = 1;
+  // Version the caller already holds; an equal version returns not_modified
+  // without entries. 0 means "nothing held" and always returns the full snapshot.
+  int64 known_version = 2;
+}
+
+message SnapshotEntry {
+  string key = 1;
+  SettingType type = 2;
+  SettingValue default_value = 3;
+  repeated SlotValue overrides = 4;
+}
+
+message GetSnapshotResponse {
+  // Monotonic version of the whole configuration.
+  int64 version = 1;
+  bool not_modified = 2;
+  repeated SnapshotEntry entries = 3;
+}
+
+// Access for workloads in SETTINGS_READERS. Services keep the last good
+// snapshot in memory and evaluate locally (see obs-settings-client).
+service SettingsQueryService {
+  rpc GetSnapshot(GetSnapshotRequest) returns (GetSnapshotResponse);
+}
+
+// Published to obs.settings.changes.v1 (UTF-8 protobuf JSON, key = namespace)
+// after each applied change. A hint to refresh; the snapshot is the source of truth.
+message ConfigurationChanged {
+  int64 version = 1;
+  string namespace = 2;
+  repeated string keys = 3;
+  google.protobuf.Timestamp applied_at = 4;
+}

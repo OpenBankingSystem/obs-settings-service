@@ -1,0 +1,68 @@
+spring:
+  application:
+    name: obs-settings-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${SETTINGS_DB_URL}
+    username: ${SETTINGS_DB_USERNAME}
+    password: ${SETTINGS_DB_PASSWORD}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 3000
+  flyway:
+    schemas: settings
+    default-schema: settings
+  kafka:
+    bootstrap-servers: ${SETTINGS_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+    properties:
+      security.protocol: ${SETTINGS_KAFKA_SECURITY_PROTOCOL:PLAINTEXT}
+  grpc:
+    server:
+      port: ${SETTINGS_GRPC_PORT:9098}
+      max-inbound-message-size: 256KB
+      reflection:
+        enabled: false
+      ssl:
+        enabled: true
+        bundle: grpc-server
+        client-auth: REQUIRE
+  ssl:
+    bundle:
+      pem:
+        grpc-server:
+          reload-on-update: true
+          keystore:
+            certificate: ${SETTINGS_TLS_CERTIFICATE}
+            private-key: ${SETTINGS_TLS_PRIVATE_KEY}
+          truststore:
+            certificate: ${SETTINGS_TLS_CA}
+server:
+  port: ${SETTINGS_HTTP_PORT:8098}
+  shutdown: graceful
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db
+settings:
+  # Pending four-eyes requests close after this window.
+  approval-window: ${SETTINGS_APPROVAL_WINDOW:PT72H}
+  grpc:
+    administrators: ${SETTINGS_ADMINISTRATORS:}
+    readers: ${SETTINGS_READERS:}
+  outbox:
+    relay-enabled: ${SETTINGS_OUTBOX_RELAY_ENABLED:true}
+    poll-interval-ms: ${SETTINGS_OUTBOX_POLL_INTERVAL_MS:1000}
+    batch-size: ${SETTINGS_OUTBOX_BATCH_SIZE:100}
+  expiry:
+    enabled: ${SETTINGS_EXPIRY_ENABLED:true}

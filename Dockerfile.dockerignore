@@ -1,0 +1,12 @@
+**
+!obs-settings-service/
+!obs-settings-service/**
+!obs-audit-service/
+!obs-audit-service/pom.xml
+!obs-audit-service/api/
+!obs-audit-service/api/**
+!obs-audit-service/app/
+!obs-audit-service/app/pom.xml
+**/target/
+**/.git/
+**/.env*
