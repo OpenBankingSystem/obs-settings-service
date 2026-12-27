@@ -66,6 +66,8 @@ Query: `GetSnapshot(namespaces, known_version)`. Якщо версія не зм
 
 ## Збірка та перевірка
 
+Для запуску потрібен SunJSSE з `X25519MLKEM768` (перевірено на Temurin 25.0.5.1). [Спільна політика TLS 1.3](../obs-tls/README.md) забороняє класичний обмін ключами. Перед прямим викликом Maven виконайте `mvn -f ../obs-tls/pom.xml install`.
+
 Потрібні Java 25, Maven 3.9+ і Docker (інтеграційний тест піднімає PostgreSQL 18 через Testcontainers):
 
 ```bash

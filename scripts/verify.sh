@@ -7,5 +7,6 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
     export DOCKER_HOST="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
   fi
 fi
+mvn -B -ntp -f "$settings_root/../obs-tls/pom.xml" install -DskipTests
 mvn -B -ntp -f "$settings_root/../obs-audit-service/pom.xml" -pl api -am install -DskipTests
 mvn -B -ntp -f "$settings_root/pom.xml" verify

@@ -1,4 +1,8 @@
 **
+!obs-tls/
+!obs-tls/pom.xml
+!obs-tls/src/
+!obs-tls/src/**
 !obs-settings-service/
 !obs-settings-service/**
 !obs-audit-service/

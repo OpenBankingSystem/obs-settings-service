@@ -25,6 +25,8 @@ spring:
   kafka:
     bootstrap-servers: ${SETTINGS_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
     properties:
+      ssl.protocol: TLSv1.3
+      ssl.enabled.protocols: TLSv1.3
       security.protocol: ${SETTINGS_KAFKA_SECURITY_PROTOCOL:PLAINTEXT}
   grpc:
     server:
@@ -40,6 +42,8 @@ spring:
     bundle:
       pem:
         grpc-server:
+          options:
+            enabled-protocols: TLSv1.3
           reload-on-update: true
           keystore:
             certificate: ${SETTINGS_TLS_CERTIFICATE}

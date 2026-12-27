@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.scheduling.annotation.EnableScheduling;
 import ua.obs.settings.interfaces.grpc.WorkloadAccessProperties;
+import ua.obs.tls.HybridTls;
 
 /**
  * Layers: {@code domain} (catalogue, values, change requests, four-eyes policy), {@code application} (use cases and ports),
@@ -16,7 +17,10 @@ import ua.obs.settings.interfaces.grpc.WorkloadAccessProperties;
 @EnableScheduling
 @EnableConfigurationProperties(WorkloadAccessProperties.class)
 public class SettingsApplication {
-    public static void main(String[] args) { SpringApplication.run(SettingsApplication.class, args); }
+    public static void main(String[] args) {
+        HybridTls.require();
+        SpringApplication.run(SettingsApplication.class, args);
+    }
 
     @Bean Clock clock() { return Clock.systemUTC(); }
 }

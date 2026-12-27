@@ -2,6 +2,7 @@
 <modelVersion>4.0.0</modelVersion>
 <parent><groupId>ua.obs</groupId><artifactId>obs-settings-service</artifactId><version>0.1.0-SNAPSHOT</version></parent>
 <artifactId>obs-settings-app</artifactId><dependencies>
+    <dependency><groupId>ua.obs</groupId><artifactId>obs-tls</artifactId><version>0.1.0-SNAPSHOT</version></dependency>
 <dependency><groupId>ua.obs</groupId><artifactId>obs-settings-api</artifactId><version>${project.version}</version></dependency>
 <dependency><groupId>ua.obs</groupId><artifactId>obs-audit-api</artifactId><version>0.1.0-SNAPSHOT</version></dependency>
 <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-kafka</artifactId></dependency>
