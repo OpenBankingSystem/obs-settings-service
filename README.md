@@ -1,6 +1,6 @@
 # OBS Settings Service
 
-Центральні runtime-налаштування ДБО: фічафлаги, парольна політика, сесії, MFA, дозволені типи файлів, ліміти завантажень, режим технічних робіт та інші параметри сервісів OBS. Адміністратори й менеджери банку змінюють значення через бекофіс, а сервіси читають актуальний snapshot і застосовують його без перезапуску. Java 25, Spring Boot 4.0.8, Spring gRPC 1.0.3, Spring Data JPA (Hibernate 7), PostgreSQL 18, Flyway, Kafka (outbox).
+Центральні runtime-налаштування ДБО: фічафлаги, парольна політика, сесії, MFA, дозволені типи файлів, ліміти завантажень, режим технічних робіт та інші параметри сервісів OBS. Адміністратори й менеджери банку змінюють значення через бекофіс, а сервіси читають актуальний snapshot і застосовують його без перезапуску. Java 25, Spring Boot 4.0.11, Spring gRPC 1.0.3, Spring Data JPA (Hibernate 7), PostgreSQL 18, Flyway, Kafka (outbox).
 
 Модулі:
 
@@ -87,7 +87,7 @@ Query: `GetSnapshot(namespaces, known_version)`. Якщо версія не зм
 | `SETTINGS_ADMINISTRATORS` | SPIFFE URI бекофісу через кому; порожній список забороняє admin API |
 | `SETTINGS_READERS` | SPIFFE URI сервісів-споживачів через кому |
 | `SETTINGS_GRPC_PORT`, `SETTINGS_HTTP_PORT` | Типово 9098 і 8098 (health) |
-| `SETTINGS_KAFKA_BOOTSTRAP_SERVERS`, `SETTINGS_KAFKA_SECURITY_PROTOCOL` | Kafka для outbox |
+| `SETTINGS_KAFKA_BOOTSTRAP_SERVERS`, `SETTINGS_KAFKA_SECURITY_PROTOCOL` | Kafka для outbox. За замовчуванням `SSL` із сертифікатом сервісу; відкритий брокер лише з профілем `dev`, `test` або `local` |
 | `SETTINGS_OUTBOX_RELAY_ENABLED` | Публікація outbox; типово true |
 | `SETTINGS_APPROVAL_WINDOW` | Строк очікування погодження, ISO-8601, від PT5M до P30D |
 | `SETTINGS_EXPIRY_ENABLED` | Фонове закриття прострочених запитів |
